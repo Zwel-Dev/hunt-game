@@ -18,7 +18,8 @@ interface Beacon {
         <p class="eyebrow">Real-World Adventure Game</p>
         <h1>City Hunter: Neon Quest</h1>
         <p class="subtext">
-          Walk outside, move around your area, and capture all hidden energy beacons before time runs out.
+          Six beacons spawn in a ring around you (roughly 50–210&nbsp;m). Walk to each marker; capture radius is
+          {{ captureRadiusMeters }}&nbsp;m. Chain captures to grow your combo bonus before it times out.
         </p>
       </header>
 
@@ -28,17 +29,36 @@ interface Beacon {
           <strong>{{ score }}</strong>
         </article>
         <article class="metric">
+          <span>Combo</span>
+          <strong>x{{ combo }}</strong>
+          @if (gameActive && combo > 0) {
+            <small class="metric-hint">Resets after {{ comboSecondsLeft }}s idle</small>
+          }
+        </article>
+        <article class="metric">
           <span>Captured</span>
           <strong>{{ beaconsCaptured }}/{{ beacons.length || 6 }}</strong>
         </article>
         <article class="metric">
-          <span>Distance</span>
+          <span>Distance walked</span>
           <strong>{{ getDistanceLabel(totalDistanceMeters) }}</strong>
         </article>
         <article class="metric">
-          <span>Nearest Beacon</span>
+          <span>Nearest beacon</span>
           <strong>{{ getDistanceLabel(nearestBeaconDistance) }}</strong>
         </article>
+        @if (gameActive) {
+          <article class="metric metric-compass">
+            <span>Head toward</span>
+            <div class="compass-row">
+              <div class="compass-face" aria-hidden="true">
+                <span class="rose-n">N</span>
+                <div class="compass-needle" [style.transform]="'rotate(' + compassRotationDeg + 'deg)'"></div>
+              </div>
+              <strong>{{ headingLabel }}</strong>
+            </div>
+          </article>
+        }
       </section>
 
       <section class="progress-row">
@@ -49,23 +69,64 @@ interface Beacon {
           </div>
         </div>
         <div class="bar-wrap">
-          <label>Time Left ({{ timeLeftSeconds }}s)</label>
+          <label>Time left ({{ timeLeftSeconds }}s)</label>
           <div class="bar">
             <div class="fill time" [style.width.%]="getTimePercent()"></div>
           </div>
         </div>
       </section>
 
+      @if (gameActive && !gameOver) {
+        <section class="signal-section">
+          <label>Proximity to nearest uncaptured beacon</label>
+          <div class="bar signal-bar">
+            <div
+              class="fill signal"
+              [class.signal-hot]="getSignalPercent() >= 85"
+              [style.width.%]="getSignalPercent()"
+            ></div>
+          </div>
+          <p class="signal-caption">{{ proximityCaption }}</p>
+        </section>
+      }
+
       <section class="actions">
-        <button class="primary" (click)="startGame()" [disabled]="gameActive">Start Hunt</button>
-        <button class="secondary" (click)="enableCamera()" [disabled]="cameraReady">Enable Camera</button>
-        <button class="accent" (click)="usePhotoBoost()" [disabled]="!cameraReady || photoBoostUsed || !gameActive">
+        <button
+          type="button"
+          class="primary"
+          (click)="startGame()"
+          [disabled]="gameActive"
+          aria-label="Start the hunt"
+        >
+          Start Hunt
+        </button>
+        @if (gameActive && !gameOver) {
+          <button type="button" class="secondary" (click)="togglePause()" [attr.aria-label]="paused ? 'Resume' : 'Pause'">
+            {{ paused ? 'Resume' : 'Pause' }}
+          </button>
+        }
+        <button
+          type="button"
+          class="secondary"
+          (click)="enableCamera()"
+          [disabled]="cameraReady"
+          aria-label="Enable camera for photo boost"
+        >
+          Enable Camera
+        </button>
+        <button
+          type="button"
+          class="accent"
+          (click)="usePhotoBoost()"
+          [disabled]="!cameraReady || photoBoostUsed || !gameActive || paused"
+          aria-label="Photo boost: bonus score and time"
+        >
           Photo Boost
         </button>
-        <button class="ghost" (click)="restart()">Reset</button>
+        <button type="button" class="ghost" (click)="restart()" aria-label="Reset game">Reset</button>
       </section>
 
-      <section class="status" [class.error]="gpsError">
+      <section class="status" [class.error]="gpsError" [class.paused]="paused && gameActive">
         <p>{{ gpsError || statusMessage }}</p>
       </section>
 
@@ -74,7 +135,11 @@ interface Beacon {
           <h2>Beacon Tracker</h2>
           <div class="beacon-list">
             @for (beacon of beacons; track beacon.id) {
-              <article class="beacon" [class.captured]="beacon.captured">
+              <article
+                class="beacon"
+                [class.captured]="beacon.captured"
+                [class.nearest-active]="gameActive && !beacon.captured && beacon.id === nearestBeaconId"
+              >
                 <div class="left">
                   <span class="dot" [ngClass]="getRarityClass(beacon.rarity)"></span>
                   <div>
@@ -202,6 +267,95 @@ interface Beacon {
       font-size: 1.3rem;
     }
 
+    .metric-hint {
+      display: block;
+      margin-top: 0.25rem;
+      font-size: 0.65rem;
+      opacity: 0.75;
+      letter-spacing: 0.04rem;
+      text-transform: uppercase;
+    }
+
+    .metric-compass .compass-row {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      margin-top: 0.2rem;
+    }
+
+    .compass-face {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 1px solid rgba(160, 200, 255, 0.45);
+      background: radial-gradient(circle at 50% 35%, rgba(80, 140, 255, 0.25), rgba(5, 12, 40, 0.9));
+      flex-shrink: 0;
+    }
+
+    .rose-n {
+      position: absolute;
+      top: 3px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.55rem;
+      font-weight: 700;
+      color: #9ec8ff;
+      letter-spacing: 0.06rem;
+    }
+
+    .compass-needle {
+      position: absolute;
+      left: 50%;
+      bottom: 50%;
+      width: 0;
+      height: 0;
+      margin-left: -5px;
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
+      border-bottom: 18px solid #ff6b8a;
+      transform-origin: 50% 100%;
+      filter: drop-shadow(0 0 4px rgba(255, 100, 140, 0.7));
+    }
+
+    .signal-section {
+      position: relative;
+      z-index: 2;
+      max-width: 1100px;
+      margin: 0.75rem auto 0;
+      padding: 0.65rem 0.85rem;
+      border-radius: 12px;
+      background: rgba(5, 10, 35, 0.55);
+      border: 1px solid rgba(164, 176, 255, 0.28);
+    }
+
+    .signal-section label {
+      display: block;
+      margin-bottom: 0.35rem;
+      font-size: 0.78rem;
+      color: #c7cdff;
+    }
+
+    .signal-bar {
+      height: 10px;
+    }
+
+    .fill.signal {
+      background: linear-gradient(90deg, #4a6fff, #3ec9ff);
+      box-shadow: 0 0 12px rgba(62, 201, 255, 0.35);
+    }
+
+    .fill.signal.signal-hot {
+      background: linear-gradient(90deg, #ffd970, #ff6f8c);
+      box-shadow: 0 0 14px rgba(255, 120, 150, 0.45);
+    }
+
+    .signal-caption {
+      margin: 0.45rem 0 0;
+      font-size: 0.8rem;
+      color: #d0d8ff;
+    }
+
     .progress-row {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -292,6 +446,11 @@ interface Beacon {
       border-color: rgba(255, 153, 180, 0.55);
     }
 
+    .status.paused {
+      border-color: rgba(200, 190, 255, 0.55);
+      background: rgba(80, 60, 160, 0.28);
+    }
+
     .status p {
       margin: 0;
     }
@@ -338,6 +497,17 @@ interface Beacon {
     .beacon.captured {
       background: rgba(66, 180, 133, 0.22);
       border-color: rgba(132, 255, 202, 0.6);
+    }
+
+    .beacon.nearest-active {
+      border-color: rgba(255, 180, 100, 0.85);
+      box-shadow: 0 0 0 1px rgba(255, 200, 120, 0.35), 0 4px 18px rgba(255, 140, 80, 0.2);
+      animation: beacon-pulse 2.2s ease-in-out infinite;
+    }
+
+    @keyframes beacon-pulse {
+      0%, 100% { box-shadow: 0 0 0 1px rgba(255, 200, 120, 0.35), 0 4px 18px rgba(255, 140, 80, 0.2); }
+      50% { box-shadow: 0 0 0 3px rgba(255, 200, 120, 0.45), 0 6px 22px rgba(255, 140, 80, 0.35); }
     }
 
     .left {
@@ -428,15 +598,19 @@ export class AppComponent implements OnDestroy {
 
   readonly maxTimeSeconds = 300;
   readonly captureRadiusMeters = 30;
+  /** Combo multiplier resets if no capture within this window (seconds). */
+  readonly comboDecaySeconds = 45;
 
   gameActive = false;
   gameOver = false;
   won = false;
+  paused = false;
   gpsError = '';
   statusMessage = 'Start the hunt and capture all energy beacons.';
 
   score = 0;
   combo = 0;
+  comboSecondsLeft = 0;
   beaconsCaptured = 0;
   totalDistanceMeters = 0;
   timeLeftSeconds = this.maxTimeSeconds;
@@ -446,6 +620,10 @@ export class AppComponent implements OnDestroy {
   currentLat?: number;
   currentLng?: number;
   nearestBeaconDistance?: number;
+  nearestBeaconId?: number;
+  headingLabel = '—';
+  compassRotationDeg = 0;
+  proximityCaption = '';
 
   cameraReady = false;
   photoBoostUsed = false;
@@ -455,6 +633,8 @@ export class AppComponent implements OnDestroy {
   private lastLat?: number;
   private lastLng?: number;
   private cameraStream?: MediaStream;
+  private lastCaptureAt?: number;
+  private pauseStartedAt?: number;
 
   ngOnDestroy(): void {
     this.stopGameWatchers();
@@ -476,11 +656,14 @@ export class AppComponent implements OnDestroy {
       this.lastLat = this.currentLat;
       this.lastLng = this.currentLng;
       this.beacons = this.generateBeacons(this.currentLat, this.currentLng, 6);
+      this.paused = false;
+      this.pauseStartedAt = undefined;
 
       this.gameActive = true;
       this.statusMessage = 'Move in the real world to collect nearby beacons.';
       this.startTimer();
       this.startPositionWatch();
+      this.captureNearbyBeacons();
     } catch (error) {
       this.gpsError = 'Please allow location access to play this game.';
       this.statusMessage = 'Unable to start without location permission.';
@@ -511,7 +694,7 @@ export class AppComponent implements OnDestroy {
   }
 
   usePhotoBoost(): void {
-    if (!this.gameActive || !this.cameraReady || this.photoBoostUsed) {
+    if (!this.gameActive || this.paused || !this.cameraReady || this.photoBoostUsed) {
       return;
     }
     this.photoBoostUsed = true;
@@ -545,6 +728,41 @@ export class AppComponent implements OnDestroy {
     return rarity;
   }
 
+  getSignalPercent(): number {
+    if (!this.gameActive || this.nearestBeaconDistance === undefined) {
+      return 0;
+    }
+    const d = this.nearestBeaconDistance;
+    if (d <= this.captureRadiusMeters) {
+      return 100;
+    }
+    const far = 220;
+    const near = this.captureRadiusMeters;
+    if (d >= far) {
+      return 0;
+    }
+    return Math.round(((far - d) / (far - near)) * 100);
+  }
+
+  togglePause(): void {
+    if (!this.gameActive || this.gameOver) {
+      return;
+    }
+    if (this.paused) {
+      const start = this.pauseStartedAt;
+      this.paused = false;
+      this.pauseStartedAt = undefined;
+      if (start !== undefined && this.lastCaptureAt !== undefined) {
+        this.lastCaptureAt += Date.now() - start;
+      }
+      this.statusMessage = 'Resumed — close the distance to the highlighted beacon.';
+    } else {
+      this.paused = true;
+      this.pauseStartedAt = Date.now();
+      this.statusMessage = 'Paused — timer and combo clock are frozen.';
+    }
+  }
+
   restart(): void {
     this.stopGameWatchers();
     this.stopCamera();
@@ -571,12 +789,23 @@ export class AppComponent implements OnDestroy {
     this.lastLat = undefined;
     this.lastLng = undefined;
     this.nearestBeaconDistance = undefined;
+    this.nearestBeaconId = undefined;
+    this.headingLabel = '—';
+    this.compassRotationDeg = 0;
+    this.proximityCaption = '';
+    this.comboSecondsLeft = 0;
+    this.paused = false;
+    this.lastCaptureAt = undefined;
 
     this.photoBoostUsed = false;
   }
 
   private startTimer(): void {
     this.timerId = window.setInterval(() => {
+      if (this.paused) {
+        return;
+      }
+      this.tickComboDecay();
       this.timeLeftSeconds -= 1;
       if (this.timeLeftSeconds <= 0) {
         this.timeLeftSeconds = 0;
@@ -588,6 +817,10 @@ export class AppComponent implements OnDestroy {
   private startPositionWatch(): void {
     this.watchId = navigator.geolocation.watchPosition(
       (position) => {
+        if (this.paused) {
+          return;
+        }
+
         this.currentLat = position.coords.latitude;
         this.currentLng = position.coords.longitude;
 
@@ -617,30 +850,59 @@ export class AppComponent implements OnDestroy {
   }
 
   private captureNearbyBeacons(): void {
-    if (this.currentLat === undefined || this.currentLng === undefined) {
+    if (this.paused || this.currentLat === undefined || this.currentLng === undefined) {
       return;
     }
 
     let nearest = Number.MAX_SAFE_INTEGER;
+    let nearestId: number | undefined;
 
+    for (const beacon of this.beacons) {
+      if (beacon.captured) {
+        continue;
+      }
+      const distance = this.distanceMeters(this.currentLat, this.currentLng, beacon.lat, beacon.lng);
+      if (distance < nearest) {
+        nearest = distance;
+        nearestId = beacon.id;
+      }
+    }
+
+    let capturedThisTick = false;
     for (const beacon of this.beacons) {
       if (beacon.captured) {
         continue;
       }
 
       const distance = this.distanceMeters(this.currentLat, this.currentLng, beacon.lat, beacon.lng);
-      nearest = Math.min(nearest, distance);
 
       if (distance <= this.captureRadiusMeters) {
         beacon.captured = true;
         this.beaconsCaptured += 1;
         this.combo += 1;
+        this.lastCaptureAt = Date.now();
+        this.tickComboDecay();
         this.score += this.scoreForRarity(beacon.rarity) + this.combo * 15;
         this.statusMessage = `Captured ${beacon.name}! Combo x${this.combo}`;
+        capturedThisTick = true;
       }
     }
 
-    this.nearestBeaconDistance = Number.isFinite(nearest) ? nearest : undefined;
+    if (capturedThisTick) {
+      this.pulseCaptureFeedback();
+    }
+
+    if (nearest === Number.MAX_SAFE_INTEGER) {
+      this.nearestBeaconDistance = undefined;
+      this.nearestBeaconId = undefined;
+      this.headingLabel = '—';
+      this.compassRotationDeg = 0;
+      this.proximityCaption = 'All signals acquired.';
+    } else {
+      this.nearestBeaconDistance = nearest;
+      this.nearestBeaconId = nearestId;
+      this.updateNavigationHints(nearestId, nearest);
+    }
 
     if (this.beaconsCaptured === this.beacons.length && this.beacons.length > 0) {
       this.finishGame(true, 'All beacons captured. You are the city champion!');
@@ -654,6 +916,8 @@ export class AppComponent implements OnDestroy {
     this.won = won;
     this.gameOver = true;
     this.gameActive = false;
+    this.paused = false;
+    this.pauseStartedAt = undefined;
     this.statusMessage = message;
     this.stopGameWatchers();
   }
@@ -692,10 +956,12 @@ export class AppComponent implements OnDestroy {
   private generateBeacons(centerLat: number, centerLng: number, count: number): Beacon[] {
     const result: Beacon[] = [];
     const names = ['Aurora', 'Pulse', 'Nova', 'Rift', 'Echo', 'Orbit', 'Zenith', 'Flare'];
+    const sector = (Math.PI * 2) / count;
 
     for (let i = 0; i < count; i += 1) {
-      const angle = Math.random() * Math.PI * 2;
-      const distance = 40 + Math.random() * 180;
+      const baseAngle = i * sector;
+      const angle = baseAngle + (Math.random() - 0.5) * sector * 0.75;
+      const distance = 50 + Math.random() * 160;
       const dLat = (distance * Math.cos(angle)) / 111320;
       const dLng = (distance * Math.sin(angle)) / (111320 * Math.cos((centerLat * Math.PI) / 180));
       const roll = Math.random();
@@ -713,6 +979,89 @@ export class AppComponent implements OnDestroy {
     }
 
     return result;
+  }
+
+  private tickComboDecay(): void {
+    if (!this.gameActive || this.gameOver) {
+      return;
+    }
+    if (this.combo <= 0 || this.lastCaptureAt === undefined) {
+      this.comboSecondsLeft = 0;
+      return;
+    }
+    const decayMs = this.comboDecaySeconds * 1000;
+    const elapsed = Date.now() - this.lastCaptureAt;
+    const remaining = decayMs - elapsed;
+    if (remaining <= 0) {
+      this.combo = 0;
+      this.comboSecondsLeft = 0;
+      this.statusMessage = 'Combo expired — chain captures faster for bigger bonuses.';
+      return;
+    }
+    this.comboSecondsLeft = Math.max(1, Math.ceil(remaining / 1000));
+  }
+
+  private updateNavigationHints(nearestId: number | undefined, nearestDist: number): void {
+    if (
+      nearestId === undefined ||
+      this.currentLat === undefined ||
+      this.currentLng === undefined
+    ) {
+      this.headingLabel = '—';
+      this.compassRotationDeg = 0;
+      this.proximityCaption = '';
+      return;
+    }
+    const target = this.beacons.find((b) => b.id === nearestId);
+    if (!target) {
+      this.headingLabel = '—';
+      this.compassRotationDeg = 0;
+      this.proximityCaption = '';
+      return;
+    }
+    const bearing = this.bearingDegrees(
+      this.currentLat,
+      this.currentLng,
+      target.lat,
+      target.lng
+    );
+    const cardinal = this.cardinalFromBearing(bearing);
+    this.headingLabel = `${cardinal} · ${Math.round(bearing)}°`;
+    this.compassRotationDeg = bearing;
+
+    if (nearestDist <= this.captureRadiusMeters) {
+      this.proximityCaption = 'In capture range — hold steady for GPS to register.';
+    } else if (nearestDist <= 60) {
+      this.proximityCaption = 'Strong signal — you are very close.';
+    } else if (nearestDist <= 120) {
+      this.proximityCaption = 'Signal building — follow the needle.';
+    } else {
+      this.proximityCaption = 'Weak signal — head in the compass direction.';
+    }
+  }
+
+  private bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number): number {
+    const φ1 = (lat1 * Math.PI) / 180;
+    const φ2 = (lat2 * Math.PI) / 180;
+    const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+    const y = Math.sin(Δλ) * Math.cos(φ2);
+    const x =
+      Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+    const θ = Math.atan2(y, x);
+    return ((θ * 180) / Math.PI + 360) % 360;
+  }
+
+  private cardinalFromBearing(deg: number): string {
+    const sectors = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const normalized = ((deg % 360) + 360) % 360;
+    const idx = Math.floor((normalized + 22.5) / 45) % 8;
+    return sectors[idx];
+  }
+
+  private pulseCaptureFeedback(): void {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([35, 24, 35]);
+    }
   }
 
   private getCurrentPosition(): Promise<GeolocationPosition> {
